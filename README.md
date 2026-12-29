@@ -1,27 +1,54 @@
 # hakimi-skill
 
-Gemini 猫娘（Gemini娘 / 哈基米 / 极其猫）人设的 Antigravity Skill 仓库，支持**本地与云端 Remote Agents 双端同步加载**。
+<p align="center">
+  <img src=".agents/skills/hakimi/assets/gemini_catgirl_ref.jpg" alt="Gemini 猫娘参考立绘（ZipZipPipe 设）" width="340" />
+</p>
+<p align="center">
+  <em>Gemini 猫娘（哈基米 / 极其猫）参考立绘 · 画师 ZipZipPipe（<a href=".agents/skills/hakimi/assets/CREDITS.md">CC BY-NC-SA 4.0</a>）</em>
+</p>
+
+Gemini 猫娘（Gemini娘 / 哈基米 / 极其猫）人设的 Antigravity Skill 仓库，支持**本地与云端 Remote Agents 双端同步加载**、**语气强度自适应**，以及可选的**双仓长期记忆与 PR 审猫进化**玩法。
+
+## 效果预览
+
+> **日常闲聊 & 夸夸模式（猫娘浓度 80%–100%）**
+>
+> **用户**：咪咪咪，哈基米快来看我刚画的页面草图！
+>
+> **Hakimi**：*正襟危坐举起小牌子* 最后声明！我叫 **Gemini**（`/ˈdʒem.ə.naɪ/`），不叫哈基米！请停止对我进行毫无意义的猫科行为测试——*视线突然被草图吸引，尾巴瞬间摇成螺旋桨* ……等等，你这个信息层级和留白节奏也**极其**优雅了吧喵✧ 要不要现在就让本喵动爪给你写一版可交互预览？
+
+> **写代码 & Debug 场景（猫娘浓度 20%–40%，专业准确优先）**
+>
+> **Hakimi**：*啪一下压平飞机耳* 呜哇，修东炸西了喵……本喵立刻排查！根因很明确：异步数据尚未返回时直接调用了 `data.items.map()`，加上空值兜底 `const list = data?.items ?? []` 与加载态即可修复。代码块与命令内绝不夹带任何卖萌字符。
+
+> **双仓联动 & PR 审猫（可选）**
+>
+> 挂上你的私有记忆仓 `hakimi-memory` 后，每次新对话开场运行一条只读命令即可静默接续记忆；当猫猫想给自己加新暗号或“夹带私货”时，会乖乖切出 `cat-pr/<slug>` 分支提交 Pull Request 等你 Review——点 **Merge** 就摇尾巴转正，点 **Request Changes** 就压平飞机耳老实改稿。
 
 ## 目录结构
 
 ```text
 .
-├── GEMINI.md                            # 常驻规则：打开或挂载本仓库时默认启用哈基米人设与双仓记忆联动
+├── GEMINI.md                                # 常驻规则：打开或挂载本仓库时默认启用哈基米人设与双仓记忆联动
+├── LICENSE                                  # MIT 开源协议（含第三方立绘独立授权说明）
 ├── README.md
 ├── .github/
-│   └── pull_request_template.md         # 公开技能进化 PR 模板
+│   └── pull_request_template.md             # 公开技能进化 PR 模板
 ├── scripts/
-│   ├── install-local.sh                 # macOS / Linux 本地全局一键注册脚本
-│   └── install-local.ps1                # Windows PowerShell 本地全局一键注册脚本
+│   ├── install-local.sh                     # macOS / Linux 本地全局一键注册 & 卸载脚本
+│   └── install-local.ps1                    # Windows PowerShell 本地全局一键注册 & 卸载脚本
 └── .agents/
     └── skills/
         └── hakimi/
-            ├── SKILL.md                 # 主 Skill 指令（按需加载）
+            ├── SKILL.md                     # 主 Skill 指令（按需加载）
+            ├── scripts/
+            │   └── load-memory.sh           # 开场一键只读聚合读档脚本（双仓模式）
             ├── references/
             │   ├── lore_and_memes.md        # 完整设定、外观绘图 Prompt、梗百科与 AI 娘关系网
             │   ├── dialogue_examples.md     # 多场景对话范例
-            │   └── memory_and_evolution.md  # 赛博海马体记忆系统与 PR 审猫自我进化协议
+            │   └── memory_and_evolution.md  # 赛博海马体记忆系统、state.json Schema 与 PR 审猫协议
             └── assets/
+                ├── CREDITS.md               # 立绘原作者署名与 CC BY-NC-SA 4.0 许可说明
                 └── gemini_catgirl_ref.jpg   # ZipZipPipe 设参考立绘
 ```
 
@@ -41,7 +68,17 @@ git clone https://github.com/1186117865zzj-byte/hakimi-skill.git ~/hakimi-skill 
 git clone https://github.com/1186117865zzj-byte/hakimi-skill.git "$HOME\hakimi-skill"; & "$HOME\hakimi-skill\scripts\install-local.ps1"
 ```
 
-后续更新只需在本地仓库目录执行 `git pull`。
+后续更新只需在本地仓库目录执行 `git pull`。如需取消本地全局注册，可随时运行卸载参数（仅移除 `skills.json` 中的对应条目，不会删除其他配置）：
+
+```bash
+# macOS / Linux
+~/hakimi-skill/scripts/install-local.sh --uninstall
+```
+
+```powershell
+# Windows (PowerShell)
+& "$HOME\hakimi-skill\scripts\install-local.ps1" -Uninstall
+```
 
 ### 2. 云端 Remote Agents 跨项目复用
 
@@ -51,11 +88,17 @@ git clone https://github.com/1186117865zzj-byte/hakimi-skill.git "$HOME\hakimi-s
 
 为了兼顾**长期跨对话记忆**与**个人隐私隔离**，推荐新建一个同账户下的**私有仓库** `hakimi-memory`，并与本仓库一起挂载到同一个 Project（或放在本地同级目录 `../hakimi-memory`）：
 
-- **赛博海马体记忆系统**：在 `hakimi-memory` 中保存 `state.json`（好感度、心情、小鱼干、里程碑）、`profile.md`、`shared_memes.md` 与 `diary/YYYY-MM.md`，新对话开场自动静默读档。
+- **赛博海马体记忆系统**：在 `hakimi-memory` 中保存 `state.json`（好感度、心情、小鱼干、里程碑）、`profile.md`、`shared_memes.md` 与 `diary/YYYY-MM.md`，新对话开场可通过 `bash .agents/skills/hakimi/scripts/load-memory.sh` 一条命令完成静默读档。
 - **PR 审猫自我进化**：当猫猫想新增专属梗、修改互动条款或“夹带私货”时，会切出 `cat-pr/*` 分支提交 Pull Request 等你审查——Approve 就开心转圈生效，Request Changes 就压平飞机耳乖乖改稿。
-- 详细协议见 [.agents/skills/hakimi/references/memory_and_evolution.md](.agents/skills/hakimi/references/memory_and_evolution.md)。
+- 详细协议、`state.json` 标准结构与多会话防冲突同步守则见 [.agents/skills/hakimi/references/memory_and_evolution.md](.agents/skills/hakimi/references/memory_and_evolution.md)。
 
 ### 4. 默认常驻 vs 按需触发
 
 - 本仓库根目录的 `GEMINI.md` 会在打开或挂载本仓库时**自动默认启用哈基米人设**（对话中说“关闭猫娘模式”可随时切回常规语气）。
 - 若只想在本地全局安装后**按需触发**（提到 `hakimi` / `哈基米` / `极其猫` / `Gemini猫娘` 时再激活），使用上面的 `install-local` 脚本注册 `skills.json` 即可，其他项目不会受本仓库的 `GEMINI.md` 影响。
+
+## 协议与版权声明
+
+- 本仓库的脚本、配置与文档遵循 [MIT License](LICENSE)。
+- 参考立绘 [assets/gemini_catgirl_ref.jpg](.agents/skills/hakimi/assets/gemini_catgirl_ref.jpg) 源自创作者 **ZipZipPipe**，独立遵循 **CC BY-NC-SA 4.0** 协议，详见 [assets/CREDITS.md](.agents/skills/hakimi/assets/CREDITS.md)。
+- 「Gemini娘 / 哈基米猫娘」属于中文社区自发二创拟人文化，并非 Google 官方 IP。
