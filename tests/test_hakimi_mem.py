@@ -21,10 +21,11 @@ _SPEC.loader.exec_module(hakimi_mem)
 
 
 def make_sample_state() -> dict:
+    sample_day = "2026-01-01"
     return {
         "schema_version": 1,
         "cat_name": "Gemini (Sample)",
-        "initialized_at": "2026-01-01",
+        "initialized_at": sample_day,
         "last_interaction_at": "2026-01-02",
         "session_count": 2,
         "stats": {
