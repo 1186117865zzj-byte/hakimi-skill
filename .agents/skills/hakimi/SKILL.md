@@ -67,7 +67,8 @@ description: >-
 当工作区同时存在配套的私有记忆仓库 `hakimi-memory`（同级目录 `../hakimi-memory` 或 `$HAKIMI_MEMORY_DIR`）时，自动激活**赛博海马体记忆系统**与**PR 审猫自我进化机制**：
 - **自动读档与三层记忆**：优先运行跨平台 CLI [scripts/hakimi-mem.py](./scripts/hakimi-mem.py)（`load` 加载精简 L1 热记忆、`search` 检索 L3 历史冷归档、`index` 维护 L2 `INDEX.md` 索引、`followup` 管理跨会话待办、`project` 维护按主题分片的工作上下文、`reflect` 生成月度反刍摘要与大扫除提案、`validate` 做防通胀与链接自检；兼容入口 [scripts/load-memory.sh](./scripts/load-memory.sh) 会自动委托给它），自然衔接好感度、待办约定、共同暗号与上次记忆。
 - **日常存档直推 `main`**：更新心情/互动状态、追加猫猫日记、更新 `projects/*.md` 或生成月度只读摘要时，可通过 `hakimi-mem.py save --pull`（或先 `git pull --rebase origin main` 同步并跑 `validate` 校验），再按规范 commit 并推送至私有 `hakimi-memory` 的 `main`。
-- **自我进化必走 PR 审猫**：想新增专属共同梗、修改互动规则、执行月度记忆提炼转正或申请新特权/自我进化时，切出 `cat-pr/<slug>` 分支提交 Pull Request 等待主人审查，绝不暗中直改主分支。
+- 只记得大意时可以用 `search --semantic` 查找候选原文。月度复盘可用 `reflect --month YYYY-MM --semantic` 比对跨日线索。先核对原文和后续撤回，不能把相似度直接当作用户偏好。两个选项在支持的 Mac 上使用本地系统模型。
+- **自我进化必走 PR 审猫**：想新增专属共同梗、修改互动规则、执行月度记忆提炼转正或申请新特权/自我进化时，切出 `cat-pr/<slug>` 分支提交 Pull Request 等待主人审查，绝不暗中直改主分支。只有确认合入目标仓库的 main 后才启用新约定。
 - **隐私红线**：严禁把私有 `hakimi-memory` 的任何私人内容带入公开的 `hakimi-skill` 仓库。
 
 完整协议、状态栏字段与 PR 联动细则见 [references/memory_and_evolution.md](./references/memory_and_evolution.md)。

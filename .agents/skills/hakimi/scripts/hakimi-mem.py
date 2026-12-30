@@ -876,11 +876,82 @@ def collect_search_files(mem_dir: Path, scope: str) -> list[Path]:
     return files
 
 
+def semantic_scores(query: str | None, texts: list[str]) -> list[list[float]] | None:
+    """Score a query or a bounded set of diary excerpts without a network service."""
+    if sys.platform == "darwin":
+        language = "zh" if re.search(r"[\u3400-\u9fff]", query or "".join(texts)) else "en"
+        payload = {"language": language, "query": query, "lines": texts}
+        helper = Path(__file__).resolve().with_name("semantic.swift")
+        try:
+            result = subprocess.run(
+                ["/usr/bin/swift", str(helper)], input=json.dumps(payload),
+                text=True, encoding="utf-8", capture_output=True, timeout=90, check=True,
+            )
+            scores = json.loads(result.stdout)
+            lengths = [len(texts)] if query is not None else list(range(len(texts)))
+            if (isinstance(scores, list) and len(scores) == len(lengths)
+                    and all(isinstance(row, list) and len(row) == n
+                            and all(isinstance(x, (int, float)) and -1 <= x <= 1 for x in row)
+                            for row, n in zip(scores, lengths))):
+                return scores
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass  # Never forward tool output or private text on failure.
+    fallback = "literal search" if query is not None else "rule-based reflection"
+    print(f"Local semantic model unavailable. Using {fallback}.", file=sys.stderr)
+    return None
+
+
+def semantic_search(args: argparse.Namespace, mem_dir: Path, files: list[Path]) -> int | None:
+    """Keep literal matches first. Only explicitly requested files enter the model."""
+    if args.regex or args.case_sensitive or not args.query.strip() or args.limit < 1 or args.context < 0:
+        print("Use --semantic with a plain query, positive limit and non-negative context.", file=sys.stderr)
+        return 1
+    lines_by_path: dict[Path, list[str]] = {}
+    rows = []
+    for path in files:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        lines_by_path[path] = lines
+        for i, line in enumerate(lines):
+            if line.strip():
+                rows.append((path, i, line))
+
+    if not rows:
+        print("No matches.")
+        return 0
+    matrix = semantic_scores(args.query, [line[:512] for _, _, line in rows])
+    if matrix is None:
+        return None
+    ranked = []
+    for (path, i, line), score in zip(rows, matrix[0]):
+        literal = args.query.casefold() in line.casefold()
+        if literal or score >= 0.38:
+            ranked.append((literal, score, path, i))
+    ranked.sort(key=lambda hit: (hit[0], hit[1]), reverse=True)
+    for literal, score, path, i in ranked[:args.limit]:
+        lines = lines_by_path[path]
+        label = "literal" if literal else f"related {score:.2f}"
+        rel = path.relative_to(mem_dir).as_posix()
+        print(f"{rel}:{i + 1}: [{label}] {lines[i]}")
+        for j in range(max(0, i - args.context), min(len(lines), i + args.context + 1)):
+            if j != i:
+                print(f"  {rel}:{j + 1}: {lines[j]}")
+    if not ranked:
+        print("No matches.")
+    return 0
+
+
 def cmd_search(args: argparse.Namespace) -> int:
     mem_dir = find_memory_dir(args.memory_dir)
     if mem_dir is None:
         print("Error: hakimi-memory directory not found.", file=sys.stderr)
         return 1
+
+    root = mem_dir.resolve()
+    files = [p for p in collect_search_files(mem_dir, args.scope) if p.resolve().is_relative_to(root)]
+    if args.semantic:
+        result = semantic_search(args, mem_dir, files)
+        if result is not None:
+            return result
 
     flags = 0 if args.case_sensitive else re.IGNORECASE
     try:
@@ -889,7 +960,6 @@ def cmd_search(args: argparse.Namespace) -> int:
         print(f"Error: invalid regex pattern: {exc}", file=sys.stderr)
         return 1
 
-    files = collect_search_files(mem_dir, args.scope)
     total_matches = 0
     truncated = False
 
@@ -1159,25 +1229,7 @@ def cmd_save(args: argparse.Namespace) -> int:
 
     print(f"Saved memory updates: {', '.join(touched)}")
 
-    if args.commit:
-        add_res = run_cmd(["git", "add", "--", *touched], cwd=mem_dir, timeout=15)
-        if add_res.returncode != 0:
-            print(f"Error staging files:\n{add_res.stderr}", file=sys.stderr)
-            return 1
-        commit_res = run_cmd(["git", "commit", "-m", args.commit], cwd=mem_dir, timeout=15)
-        if commit_res.returncode != 0:
-            print(f"Error committing:\n{commit_res.stderr or commit_res.stdout}", file=sys.stderr)
-            return 1
-        print(commit_res.stdout.strip())
-
-    if args.push:
-        push_res = run_cmd(["git", "push", "origin", branch], cwd=mem_dir, timeout=30)
-        if push_res.returncode != 0:
-            print(f"Error pushing:\n{push_res.stderr}", file=sys.stderr)
-            return 1
-        print(f"Pushed to origin/{branch}")
-
-    return 0
+    return git_sync_and_maybe_commit(mem_dir, touched, args.commit, args.push, args.allow_non_main)
 
 
 def next_followup_id(followups: list[Any]) -> str:
@@ -1213,7 +1265,10 @@ def git_sync_and_maybe_commit(
         if add_res.returncode != 0:
             print(f"Error staging files:\n{add_res.stderr}", file=sys.stderr)
             return 1
-        commit_res = run_cmd(["git", "commit", "-m", commit_msg], cwd=mem_dir, timeout=15)
+        # Never include an unrelated staged proposal in a routine save.
+        commit_res = run_cmd(
+            ["git", "commit", "--only", "-m", commit_msg, "--", *touched], cwd=mem_dir, timeout=15
+        )
         if commit_res.returncode != 0:
             print(f"Error committing:\n{commit_res.stderr or commit_res.stdout}", file=sys.stderr)
             return 1
@@ -1527,7 +1582,67 @@ def extract_entry_digest(entry: str) -> tuple[str, list[str], str | None]:
     return heading, events, note
 
 
-def build_monthly_summary_markdown(mem_dir: Path, month: str) -> str:
+def reflection_evidence(diary: str, month: str, semantic: bool) -> list[str]:
+    """Surface candidates, including reversals in free prose. Never infer consent."""
+    day = ""
+    excerpts = []
+    signals = []
+    fenced = False
+    for number, line in enumerate(diary.splitlines(), 1):
+        text = line.strip()
+        if text.startswith(("```", "~~~")):
+            fenced = not fenced
+            continue
+        if fenced:
+            continue
+        if text.startswith("## "):
+            match = re.match(r"## (\d{4}-\d{2}-\d{2})\b", text)
+            day = match[1] if match and match[1].startswith(month + "-") else ""
+            continue
+        if not day or text.startswith(("#", ">")) or "**当日状态**" in text:
+            continue
+        text = re.sub(r"^[-*+]\s+", "", text)
+        if not text or re.fullmatch(r"\*\*.+\*\*\s*[:：]?", text):
+            continue
+        # Quote excerpts as plain text so links do not change targets in a summary.
+        safe = re.sub(r"([\\`*_\[\]<>|])", r"\\\1", text[:160])
+        source = f"[{day} L{number}](../diary/{month}.md#L{number})"
+        quote = f"{source}「{safe}{'…' if len(text) > 160 else ''}」"
+        excerpts.append((day, text[:512], quote))
+        if re.search(r"撤回|取消|改为|改回|不再|别再|不要|不喜欢|停止|\b(?:revert|cancel|no longer)\b", text, re.I):
+            signals.append(f"- 优先核对是否有变更或撤回 · {quote}")
+        elif re.search(r"偏好|希望|喜欢|以后|约定|决定|\b(?:prefer|decided|always)\b", text, re.I):
+            signals.append(f"- 核对偏好或决定 · {quote}")
+
+    out = []
+    if signals:
+        out.extend(["### 待核对的偏好与变更（最近 8 条）", "", *signals[-8:], ""])
+    if semantic and len({day for day, _, _ in excerpts}) > 1:
+        samples = excerpts[-160:]
+        scores = semantic_scores(None, [text for _, text, _ in samples])
+        if scores:
+            pairs = sorted(
+                ((score, i, j) for i, row in enumerate(scores) for j, score in enumerate(row)
+                 if score >= 0.62 and samples[i][0] != samples[j][0]),
+                reverse=True,
+            )
+            used: set[int] = set()
+            for _, i, j in pairs:
+                if i in used or j in used:
+                    continue
+                if not used:
+                    out.extend(["### 不同日期提到的相近话题", ""])
+                out.append(f"- {samples[j][2]} → {samples[i][2]}")
+                used.update((i, j))
+                if len(used) >= 10:
+                    break
+    if not out:
+        return []
+    return ["## 回顾线索", "", "请回看原文并区分一次性要求与长期偏好。相近话题可能表达相反意见，未经确认不得写入档案。",
+            "", *out, ""]
+
+
+def build_monthly_summary_markdown(mem_dir: Path, month: str, evidence: list[str] | None = None) -> str:
     diary_path = mem_dir / "diary" / f"{month}.md"
     diary_text = diary_path.read_text(encoding="utf-8")
     entries = split_diary_entries(diary_text)
@@ -1584,6 +1699,7 @@ def build_monthly_summary_markdown(mem_dir: Path, month: str) -> str:
             lines.append("- （详见原始日记）")
         lines.append("")
 
+    lines.extend(evidence or [])
     lines.append("## 本月里程碑汇总")
     lines.append("")
     if month_milestones:
@@ -1611,7 +1727,9 @@ def build_monthly_summary_markdown(mem_dir: Path, month: str) -> str:
     return "\n".join(lines).rstrip("\n") + "\n"
 
 
-def build_consolidation_proposal_markdown(mem_dir: Path, month: str, date_str: str) -> str:
+def build_consolidation_proposal_markdown(
+    mem_dir: Path, month: str, date_str: str, evidence: list[str] | None = None,
+) -> str:
     diary_path = mem_dir / "diary" / f"{month}.md"
     entries = split_diary_entries(diary_path.read_text(encoding="utf-8"))
     headings = [extract_entry_digest(e)[0] for e in entries]
@@ -1638,6 +1756,8 @@ def build_consolidation_proposal_markdown(mem_dir: Path, month: str, date_str: s
     ]
     for h in headings:
         lines.append(f"- {h}")
+    if evidence:
+        lines.extend(["", *evidence])
     lines.extend(
         [
             "",
@@ -1680,13 +1800,13 @@ def cmd_reflect(args: argparse.Namespace) -> int:
         return 1
 
     month = args.month
-    if not MONTH_RE.match(month):
+    if not MONTH_RE.match(month) or not 1 <= int(month[-2:]) <= 12:
         print(f"Error: --month must match YYYY-MM, got {month!r}", file=sys.stderr)
         return 1
 
     diary_path = mem_dir / "diary" / f"{month}.md"
-    if not diary_path.is_file():
-        print(f"Error: diary/{month}.md does not exist.", file=sys.stderr)
+    if not diary_path.is_file() or not diary_path.resolve().is_relative_to(mem_dir.resolve()):
+        print(f"Error: expected diary/{month}.md in memory directory.", file=sys.stderr)
         return 1
 
     date_str = args.date or dt.date.today().isoformat()
@@ -1696,19 +1816,36 @@ def cmd_reflect(args: argparse.Namespace) -> int:
         print(f"Error: {errs[0]}", file=sys.stderr)
         return 1
 
-    summary_md = build_monthly_summary_markdown(mem_dir, month)
+    proposal_path = mem_dir / "proposals" / f"consolidation-{month}.md"
+    summary_path = mem_dir / "summaries" / f"{month}.md"
+    for target, enabled in ((summary_path, args.write_summary), (proposal_path, args.write_proposal)):
+        if enabled and (target.parent.is_symlink() or target.is_symlink()):
+            print("Refusing to write reflection through a symlink.", file=sys.stderr)
+            return 1
+    if args.write_proposal:
+        branch = git_current_branch(mem_dir)
+        if branch != "not-a-git-repo" and not branch.startswith("cat-pr/"):
+            print("Create a cat-pr/* branch before writing a proposal.", file=sys.stderr)
+            return 1
+
+    evidence = reflection_evidence(diary_path.read_text(encoding="utf-8"), month, args.semantic)
+    summary_md = build_monthly_summary_markdown(mem_dir, month, evidence)
     touched: list[str] = []
 
+    if args.write_proposal:
+        proposal_md = build_consolidation_proposal_markdown(mem_dir, month, date_str, evidence)
+        proposal_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with proposal_path.open("x", encoding="utf-8") as destination:
+                destination.write(proposal_md)
+        except FileExistsError:
+            print("Proposal already exists. Review the existing draft instead of overwriting it.", file=sys.stderr)
+            return 1
+        touched.append(f"proposals/consolidation-{month}.md")
+
     if args.write_summary:
-        summary_path = mem_dir / "summaries" / f"{month}.md"
         atomic_write_text(summary_path, summary_md)
         touched.append(f"summaries/{month}.md")
-
-    if args.write_proposal:
-        proposal_md = build_consolidation_proposal_markdown(mem_dir, month, date_str)
-        proposal_path = mem_dir / "proposals" / f"consolidation-{month}.md"
-        atomic_write_text(proposal_path, proposal_md)
-        touched.append(f"proposals/consolidation-{month}.md")
 
     if touched:
         if not args.no_index and (mem_dir / "INDEX.md").is_file():
@@ -1762,6 +1899,7 @@ def build_parser() -> argparse.ArgumentParser:
         default="all",
         help="Archive scope to search (default: all).",
     )
+    p_search.add_argument("--semantic", action="store_true", help="Rank related lines locally on macOS.")
     p_search.add_argument("--regex", action="store_true", help="Treat query as a regular expression.")
     p_search.add_argument("--case-sensitive", action="store_true", help="Match case strictly.")
     p_search.add_argument("--context", type=int, default=1, help="Context lines around each match (default: 1).")
@@ -1880,6 +2018,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_ref = sub.add_parser("reflect", parents=[common], help="Generate a monthly reflection summary or Cat PR consolidation draft.")
     p_ref.add_argument("--month", required=True, help="Target month (YYYY-MM) matching diary/YYYY-MM.md.")
     p_ref.add_argument("--date", default=None, help="Override proposal generation date (YYYY-MM-DD).")
+    p_ref.add_argument("--semantic", action="store_true", help="Compare related passages across days locally on macOS.")
     p_ref.add_argument("--write-summary", action="store_true", help="Write summary to summaries/YYYY-MM.md.")
     p_ref.add_argument("--write-proposal", action="store_true", help="Write Cat PR consolidation draft to proposals/consolidation-YYYY-MM.md.")
     p_ref.add_argument("--no-index", action="store_true", help="Skip refreshing INDEX.md.")

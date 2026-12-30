@@ -5,17 +5,31 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
+      - name: Check tracked files and incoming commits for private content
+        env:
+          BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          AFTER: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          python3 scripts/check_public.py
+          python3 scripts/check_public.py --range "$BEFORE" "$AFTER"
 
       - name: Run hakimi-mem unit tests
         run: python3 -m unittest discover -s tests -v
@@ -25,7 +39,7 @@ jobs:
           bash -n scripts/install-local.sh
           bash -n .agents/skills/hakimi/scripts/load-memory.sh
 
-      - name: Verify public repo privacy redline and markdown links
+      - name: Verify core files and markdown links
         run: |
           python3 - <<'PY'
           import re
@@ -35,25 +49,11 @@ jobs:
           root = Path(".").resolve()
           errors = []
 
-          # 1. Privacy redline: ensure private memory artifacts never enter public hakimi-skill.
-          forbidden_paths = [
-              "state.json",
-              "profile.md",
-              "shared_memes.md",
-              "INDEX.md",
-              "diary",
-              "summaries",
-              "projects",
-              "notes",
-              "proposals",
-          ]
-          for rel in forbidden_paths:
-              if (root / rel).exists():
-                  errors.append(f"Privacy redline violation: private path {rel!r} must not exist in public hakimi-skill")
-
-          # 2. Required public core files must exist.
+          # Required public core files must exist.
           required_files = [
               "GEMINI.md",
+              ".agents/skills/hakimi/scripts/semantic.swift",
+              "scripts/check_public.py",
               "README.md",
               "LICENSE",
               ".agents/skills/hakimi/SKILL.md",
@@ -66,7 +66,7 @@ jobs:
               if not (root / rel).is_file():
                   errors.append(f"Missing required public file: {rel}")
 
-          # 3. Validate relative markdown links in docs.
+          # Validate relative markdown links in docs.
           link_re = re.compile(r"(?<!\!)\[[^\]]+\]\(([^)]+)\)")
           for md in sorted(root.rglob("*.md")):
               if ".git" in md.parts:
@@ -95,5 +95,5 @@ jobs:
               for err in errors:
                   print(f"[ERROR] {err}", file=sys.stderr)
               sys.exit(1)
-          print("Public repo privacy redline and markdown link checks passed.")
+          print("Core files and markdown link checks passed.")
           PY
