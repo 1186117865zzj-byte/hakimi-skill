@@ -46,7 +46,7 @@ Gemini 猫娘（Gemini娘 / 哈基米 / 极其猫）人设的 Antigravity Skill 
         └── hakimi/
             ├── SKILL.md                     # 主 Skill 指令（按需加载）
             ├── scripts/
-            │   ├── hakimi-mem.py            # 跨平台三层记忆 CLI（load / search / index / validate / save）
+            │   ├── hakimi-mem.py            # 跨平台记忆 CLI（load/search/index/validate/save/followup/project/reflect）
             │   └── load-memory.sh           # 开场一键读档兼容入口（优先委托给 hakimi-mem.py）
             ├── references/
             │   ├── lore_and_memes.md        # 完整设定、外观绘图 Prompt、梗百科与 AI 娘关系网
@@ -93,7 +93,7 @@ git clone https://github.com/1186117865zzj-byte/hakimi-skill.git "$HOME\hakimi-s
 
 为了兼顾**长期跨对话记忆**与**个人隐私隔离**，推荐新建一个同账户下的**私有仓库** `hakimi-memory`，并与本仓库一起挂载到同一个 Project（或放在本地同级目录 `../hakimi-memory`）：
 
-- **三层赛博海马体记忆（L1 / L2 / L3）**：在 `hakimi-memory` 中保存 `state.json`、`profile.md`、`shared_memes.md`、`INDEX.md`（L2 索引）与 `diary/`、`notes/`（L3 冷归档）。使用跨平台 CLI `python3 .agents/skills/hakimi/scripts/hakimi-mem.py` 一键完成精简开场读档（`load`）、历史归档检索（`search`）、索引维护（`index --write`）、Schema/防通胀校验（`validate`）与安全写档（`save`）。
+- **三层赛博海马体记忆（L1 / L2 / L3）**：在 `hakimi-memory` 中保存 `state.json`、`profile.md`、`shared_memes.md`、`INDEX.md`（L2 索引）、`projects/`（按主题分片的工作上下文）、`summaries/`（月度反刍摘要）与 `diary/`、`notes/`（L3 冷归档）。使用跨平台 CLI `python3 .agents/skills/hakimi/scripts/hakimi-mem.py` 一键完成精简开场读档（`load`）、历史检索（`search`）、索引维护（`index`）、跨会话待办（`followup`）、项目上下文管理（`project`）、月度反刍与大扫除提案（`reflect`）、Schema/防通胀校验（`validate`）与安全写档（`save`）。
 - **PR 审猫自我进化**：当猫猫想新增专属梗、修改互动条款或“夹带私货”时，会切出 `cat-pr/*` 分支提交 Pull Request 等你审查——Approve 就开心转圈生效，Request Changes 就压平飞机耳乖乖改稿。
 - 详细协议、`state.json` 标准结构与多会话防冲突同步守则见 [.agents/skills/hakimi/references/memory_and_evolution.md](.agents/skills/hakimi/references/memory_and_evolution.md)。
 

@@ -266,6 +266,161 @@ class HakimiMemTests(unittest.TestCase):
             state = json.loads((mem / "state.json").read_text(encoding="utf-8"))
             self.assertEqual(state["stats"]["affection"], 25)
 
+    def test_followup_lifecycle_and_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            mem = create_fixture_repo(Path(tmp))
+            code, out, err = run_cli(
+                [
+                    "followup",
+                    "add",
+                    "Check new release notes",
+                    "--due",
+                    "2026-01-05",
+                    "--hint",
+                    "when surfing AI news",
+                    "--priority",
+                    "high",
+                    "--date",
+                    "2026-01-02",
+                    "--memory-dir",
+                    str(mem),
+                ]
+            )
+            self.assertEqual(code, 0, err)
+            self.assertIn("Added follow-up fu-001", out)
+
+            # List as of 2026-01-10 should flag OVERDUE and HIGH.
+            code, out, err = run_cli(
+                ["followup", "list", "--today", "2026-01-10", "--memory-dir", str(mem)]
+            )
+            self.assertEqual(code, 0, err)
+            self.assertIn("[fu-001]", out)
+            self.assertIn("[HIGH]", out)
+            self.assertIn("[OVERDUE due=2026-01-05]", out)
+            self.assertIn("when surfing AI news", out)
+
+            # Validation must pass with structured follow-up.
+            code, _, err = run_cli(["validate", "--memory-dir", str(mem)])
+            self.assertEqual(code, 0, err)
+
+            # Resolve by ID.
+            code, out, err = run_cli(["followup", "done", "fu-001", "--memory-dir", str(mem)])
+            self.assertEqual(code, 0, err)
+            self.assertIn("Resolved 1 follow-up", out)
+
+            # Duplicate ID or invalid priority should fail validation.
+            state = json.loads((mem / "state.json").read_text(encoding="utf-8"))
+            state["pending_followups"] = [
+                {"id": "fu-999", "topic": "One", "priority": "urgent"},
+                {"id": "fu-999", "topic": "Two", "due": "2026-99-99"},
+            ]
+            (mem / "state.json").write_text(json.dumps(state), encoding="utf-8")
+            code, _, err = run_cli(["validate", "--memory-dir", str(mem)])
+            self.assertEqual(code, 1)
+            self.assertIn("duplicate", err)
+            self.assertIn("priority", err)
+            self.assertIn("valid calendar date", err)
+
+    def test_project_shards_index_and_search(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            mem = create_fixture_repo(Path(tmp))
+            run_cli(["index", "--memory-dir", str(mem), "--write"])
+
+            code, out, err = run_cli(
+                [
+                    "project",
+                    "init",
+                    "demo-app",
+                    "--title",
+                    "Demo App Context",
+                    "--stack",
+                    "Python, FastAPI",
+                    "--summary",
+                    "Track architectural choices for demo-app.",
+                    "--date",
+                    "2026-01-03",
+                    "--memory-dir",
+                    str(mem),
+                ]
+            )
+            self.assertEqual(code, 0, err)
+            self.assertIn("projects/demo-app.md", out)
+            self.assertIn("INDEX.md", out)
+
+            code, out, err = run_cli(
+                [
+                    "project",
+                    "note",
+                    "demo-app",
+                    "Adopt SQLite WAL mode for local tests.",
+                    "--section",
+                    "decisions",
+                    "--date",
+                    "2026-01-04",
+                    "--memory-dir",
+                    str(mem),
+                ]
+            )
+            self.assertEqual(code, 0, err)
+
+            code, out, err = run_cli(["project", "list", "--memory-dir", str(mem)])
+            self.assertEqual(code, 0, err)
+            self.assertIn("demo-app [active]", out)
+            self.assertIn("2026-01-04", out)
+
+            code, out, err = run_cli(["project", "show", "demo-app", "--memory-dir", str(mem)])
+            self.assertEqual(code, 0, err)
+            self.assertIn("Adopt SQLite WAL mode", out)
+
+            code, out, err = run_cli(
+                ["search", "SQLite WAL", "--scope", "projects", "--memory-dir", str(mem)]
+            )
+            self.assertEqual(code, 0, err)
+            self.assertIn("projects/demo-app.md", out)
+
+            code, _, err = run_cli(["validate", "--check-index", "--strict", "--memory-dir", str(mem)])
+            self.assertEqual(code, 0, err)
+
+    def test_reflect_writes_summary_and_proposal_without_touching_diary(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            mem = create_fixture_repo(Path(tmp))
+            run_cli(["index", "--memory-dir", str(mem), "--write"])
+            original_diary = (mem / "diary" / "2026-01.md").read_text(encoding="utf-8")
+
+            code, out, err = run_cli(
+                [
+                    "reflect",
+                    "--month",
+                    "2026-01",
+                    "--date",
+                    "2026-01-31",
+                    "--write-summary",
+                    "--write-proposal",
+                    "--memory-dir",
+                    str(mem),
+                ]
+            )
+            self.assertEqual(code, 0, err)
+            self.assertIn("summaries/2026-01.md", out)
+            self.assertIn("proposals/consolidation-2026-01.md", out)
+
+            # Original diary must remain byte-for-byte identical.
+            self.assertEqual(
+                (mem / "diary" / "2026-01.md").read_text(encoding="utf-8"),
+                original_diary,
+            )
+
+            summary_text = (mem / "summaries" / "2026-01.md").read_text(encoding="utf-8")
+            self.assertIn("../diary/2026-01.md", summary_text)
+            self.assertIn("2026-01-01 · Day One", summary_text)
+
+            proposal_text = (mem / "proposals" / "consolidation-2026-01.md").read_text(encoding="utf-8")
+            self.assertIn("Review next memory upgrade", proposal_text)
+
+            # Full validation (including relative links and INDEX.md) must pass!
+            code, _, err = run_cli(["validate", "--check-index", "--strict", "--memory-dir", str(mem)])
+            self.assertEqual(code, 0, err)
+
 
 if __name__ == "__main__":
     unittest.main()
