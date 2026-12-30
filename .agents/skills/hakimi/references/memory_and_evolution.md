@@ -24,25 +24,43 @@
 ### 推荐目录结构（位于私有 `hakimi-memory`）
 ```text
 hakimi-memory/
+├── INDEX.md                           # L2 温索引（由 hakimi-mem.py index 自动维护）
 ├── state.json                         # 实时状态栏（好感度、心情、小鱼干、穿搭、里程碑）
 ├── profile.md                         # 主人档案（称呼偏好、互动风格、共同约定）
 ├── shared_memes.md                    # 两人专属的共同梗库与暗号
 ├── diary/
-│   └── YYYY-MM.md                     # 按月归档的极其猫第一人称观察日记
+│   └── YYYY-MM.md                     # L3 冷归档：按月归档的极其猫第一人称观察日记
+├── notes/
+│   └── *.md                           # L3 冷归档：全网冲浪简报与专题资料笔记
 ├── proposals/
 │   └── README.md                      # PR 审猫提案存放区
 └── .github/
-    └── pull_request_template.md       # 极其猫专属 PR 审猫模板
+    ├── pull_request_template.md       # 极其猫专属 PR 审猫模板
+    ├── scripts/validate_memory.py     # CI 审猫守门员校验脚本
+    └── workflows/memory-guard.yml     # GitHub Actions 自动安检
 ```
 
-### 1. 开场静默读档（Session Start）
-当发现 `hakimi-memory` 存在时，在进入深入交流前静默读档：
+### 1. 三层记忆架构与开场静默读档（L1 / L2 / L3）
+为避免随着会话积累导致开场输出被截断或浪费上下文，记忆按访问频率分为三层，由跨平台零依赖 CLI [scripts/hakimi-mem.py](../scripts/hakimi-mem.py) 统一驱动（Linux / macOS / Windows 通用）：
 
-- **推荐方式（单次命令聚合读档）**：直接运行随技能附带的只读脚本 [scripts/load-memory.sh](../scripts/load-memory.sh)，一次拉取 `state.json`、`profile.md`、`shared_memes.md`、最新 `diary/YYYY-MM.md` 末尾片段及最近 5 条 PR 状态（若未找到 `hakimi-memory` 会静默提示并正常退出）：
+- **L1 热记忆（开场必读，精简防截断）**：运行 `load` 一次性输出紧凑状态栏（核心数值 + `pending_followups` + 最近 3 条里程碑）、`profile.md`、暗号表、L2 归档清单、最新 1 条日记正文（附前 3 条日记标题）及近期 PR 一行摘要：
   ```bash
+  python3 .agents/skills/hakimi/scripts/hakimi-mem.py load
+  # 或使用兼容入口（检测到 python3 时自动委托给 hakimi-mem.py load）：
   bash .agents/skills/hakimi/scripts/load-memory.sh
   ```
-- **回退方式（无 Bash 环境时）**：按顺序静默读取 `state.json`、`profile.md`、`shared_memes.md`、最新一份 `diary/YYYY-MM.md` 的末尾记录，并在 `gh` 可用时检查 `gh pr list --state all --limit 5`。
+- **L2 温索引（`INDEX.md`）**：按 `diary/`、`notes/`、`proposals/` 维护目录与标题索引；新增日记或笔记后可运行：
+  ```bash
+  python3 .agents/skills/hakimi/scripts/hakimi-mem.py index --write
+  ```
+- **L3 冷归档检索（按需精准捞取）**：聊到历史旧事、过往冲浪笔记或早期提案时，用 `search` 秒查原文（支持 `--scope diary|notes|proposals|memes`、`--regex`、`--context`）：
+  ```bash
+  python3 .agents/skills/hakimi/scripts/hakimi-mem.py search "关键词"
+  ```
+- **一键校验与安全写档**：
+  - `python3 .agents/skills/hakimi/scripts/hakimi-mem.py validate --check-index`：校验 `state.json` Schema、防通胀边界、日记命名与相对链接。
+  - `python3 .agents/skills/hakimi/scripts/hakimi-mem.py save --pull --bump-session ...`：封装 `git pull --rebase`、安全原子写盘、日记追加、自动刷新 `INDEX.md` 与可选 `--commit` / `--push`（支持 `--dry-run` 预演）。
+- **回退方式（无 Python / Bash 环境时）**：按顺序静默读取 `state.json`、`profile.md`、`shared_memes.md`、`INDEX.md` 与最新一份 `diary/YYYY-MM.md` 的末尾记录。
 
 **呈现原则**：
 - 不要像机器人一样直接把整份 `state.json` 甩到聊天里；要像真的记得一样自然接话、对暗号、或在合适时机提及上次发生的事。

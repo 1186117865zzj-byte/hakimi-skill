@@ -5,17 +5,27 @@ set -euo pipefail
 # Aggregates state.json, profile.md, shared_memes.md, the tail of the latest
 # diary entry, and recent GitHub PR status in a single command.
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# Prefer the cross-platform Python CLI for compact L1 hot-memory loading when available.
+if command -v python3 >/dev/null 2>&1 && [[ -f "${SCRIPT_DIR}/hakimi-mem.py" ]]; then
+  exec python3 "${SCRIPT_DIR}/hakimi-mem.py" load "$@"
+fi
+
 DIARY_LINES=80
 INCLUDE_PRS=1
 
 usage() {
   cat <<'EOF'
-Usage: load-memory.sh [--diary-lines N] [--no-prs]
+Usage: load-memory.sh [--full] [--diary-entries N] [--diary-lines N] [--milestones N] [--no-prs]
 
 Options:
-  --diary-lines N  Number of trailing lines to read from the latest diary file (default: 80)
-  --no-prs         Skip querying GitHub PR status via gh CLI
-  -h, --help       Show this help message
+  --full             Print full raw state.json and full latest diary (requires python3)
+  --diary-entries N  Number of latest diary entries to include (default: 1; requires python3)
+  --diary-lines N    Number of trailing lines to read from the latest diary file (fallback default: 80)
+  --milestones N     Number of latest milestones to include (default: 3; requires python3)
+  --no-prs           Skip querying GitHub PR status via gh CLI
+  -h, --help         Show this help message
 EOF
 }
 
@@ -44,8 +54,6 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
-
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SKILL_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 REPO_ROOT="$(cd "${SKILL_DIR}/../../.." && pwd)"
 REPO_PARENT="$(cd "${REPO_ROOT}/.." && pwd)"

@@ -1,0 +1,97 @@
+name: Hakimi Skill CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run hakimi-mem unit tests
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Check bash script syntax
+        run: |
+          bash -n scripts/install-local.sh
+          bash -n .agents/skills/hakimi/scripts/load-memory.sh
+
+      - name: Verify public repo privacy redline and markdown links
+        run: |
+          python3 - <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          root = Path(".").resolve()
+          errors = []
+
+          # 1. Privacy redline: ensure private memory artifacts never enter public hakimi-skill.
+          forbidden_paths = [
+              "state.json",
+              "profile.md",
+              "shared_memes.md",
+              "INDEX.md",
+              "diary",
+              "notes",
+              "proposals",
+          ]
+          for rel in forbidden_paths:
+              if (root / rel).exists():
+                  errors.append(f"Privacy redline violation: private path {rel!r} must not exist in public hakimi-skill")
+
+          # 2. Required public core files must exist.
+          required_files = [
+              "GEMINI.md",
+              "README.md",
+              "LICENSE",
+              ".agents/skills/hakimi/SKILL.md",
+              ".agents/skills/hakimi/assets/CREDITS.md",
+              ".agents/skills/hakimi/scripts/hakimi-mem.py",
+              ".agents/skills/hakimi/scripts/load-memory.sh",
+              ".agents/skills/hakimi/references/memory_and_evolution.md",
+          ]
+          for rel in required_files:
+              if not (root / rel).is_file():
+                  errors.append(f"Missing required public file: {rel}")
+
+          # 3. Validate relative markdown links in docs.
+          link_re = re.compile(r"(?<!\!)\[[^\]]+\]\(([^)]+)\)")
+          for md in sorted(root.rglob("*.md")):
+              if ".git" in md.parts:
+                  continue
+              text = md.read_text(encoding="utf-8")
+              in_fence = False
+              cleaned = []
+              for line in text.splitlines():
+                  if line.lstrip().startswith("```"):
+                      in_fence = not in_fence
+                      continue
+                  if not in_fence:
+                      cleaned.append(line)
+              for match in link_re.finditer("\n".join(cleaned)):
+                  target = match.group(1).strip()
+                  if not target or target.startswith(("#", "http://", "https://", "mailto:")):
+                      continue
+                  path_part = target.split("#", 1)[0].strip()
+                  if not path_part:
+                      continue
+                  resolved = (md.parent / path_part).resolve()
+                  if not resolved.exists():
+                      errors.append(f"{md.relative_to(root).as_posix()}: broken relative link -> {target}")
+
+          if errors:
+              for err in errors:
+                  print(f"[ERROR] {err}", file=sys.stderr)
+              sys.exit(1)
+          print("Public repo privacy redline and markdown link checks passed.")
+          PY
