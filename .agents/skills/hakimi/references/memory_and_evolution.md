@@ -25,15 +25,19 @@
 ```text
 hakimi-memory/
 ├── INDEX.md                           # L2 温索引（由 hakimi-mem.py index 自动维护）
-├── state.json                         # 实时状态栏（好感度、心情、小鱼干、穿搭、里程碑）
+├── state.json                         # 实时状态栏（好感度、心情、小鱼干、穿搭、待办、里程碑）
 ├── profile.md                         # 主人档案（称呼偏好、互动风格、共同约定）
 ├── shared_memes.md                    # 两人专属的共同梗库与暗号
 ├── diary/
-│   └── YYYY-MM.md                     # L3 冷归档：按月归档的极其猫第一人称观察日记
+│   └── YYYY-MM.md                     # L3 冷归档：按月归档的极其猫第一人称观察日记（永久保留原文）
+├── summaries/
+│   └── YYYY-MM.md                     # L2/L3 月度记忆反刍摘要（只读提炼，不覆盖原始日记）
+├── projects/
+│   └── <slug>.md                      # 按主题分片的工程/学习上下文记忆（技术栈、决策、偏好）
 ├── notes/
 │   └── *.md                           # L3 冷归档：全网冲浪简报与专题资料笔记
 ├── proposals/
-│   └── README.md                      # PR 审猫提案存放区
+│   └── README.md                      # PR 审猫提案与月度大扫除提炼草案区
 └── .github/
     ├── pull_request_template.md       # 极其猫专属 PR 审猫模板
     ├── scripts/validate_memory.py     # CI 审猫守门员校验脚本
@@ -43,22 +47,39 @@ hakimi-memory/
 ### 1. 三层记忆架构与开场静默读档（L1 / L2 / L3）
 为避免随着会话积累导致开场输出被截断或浪费上下文，记忆按访问频率分为三层，由跨平台零依赖 CLI [scripts/hakimi-mem.py](../scripts/hakimi-mem.py) 统一驱动（Linux / macOS / Windows 通用）：
 
-- **L1 热记忆（开场必读，精简防截断）**：运行 `load` 一次性输出紧凑状态栏（核心数值 + `pending_followups` + 最近 3 条里程碑）、`profile.md`、暗号表、L2 归档清单、最新 1 条日记正文（附前 3 条日记标题）及近期 PR 一行摘要：
+- **L1 热记忆（开场必读，精简防截断）**：运行 `load` 一次性输出紧凑状态栏（核心数值 + 带到期标记的 `pending_followups` + 最近 3 条里程碑）、`profile.md`、暗号表、L2 归档与项目分片清单、最新 1 条日记正文（附前 3 条日记标题）及近期 PR 一行摘要：
   ```bash
   python3 .agents/skills/hakimi/scripts/hakimi-mem.py load
   # 或使用兼容入口（检测到 python3 时自动委托给 hakimi-mem.py load）：
   bash .agents/skills/hakimi/scripts/load-memory.sh
   ```
-- **L2 温索引（`INDEX.md`）**：按 `diary/`、`notes/`、`proposals/` 维护目录与标题索引；新增日记或笔记后可运行：
+- **L2 温索引（`INDEX.md`）**：按 `diary/`、`summaries/`、`projects/`、`notes/`、`proposals/` 维护目录与标题索引；新增归档后可运行：
   ```bash
   python3 .agents/skills/hakimi/scripts/hakimi-mem.py index --write
   ```
-- **L3 冷归档检索（按需精准捞取）**：聊到历史旧事、过往冲浪笔记或早期提案时，用 `search` 秒查原文（支持 `--scope diary|notes|proposals|memes`、`--regex`、`--context`）：
+- **L3 冷归档检索（按需精准捞取）**：聊到历史旧事、过往冲浪笔记、项目决策或早期提案时，用 `search` 秒查原文（支持 `--scope diary|summaries|projects|notes|proposals|memes`、`--regex`、`--context`）：
   ```bash
   python3 .agents/skills/hakimi/scripts/hakimi-mem.py search "关键词"
   ```
+- **跨会话待办闭环（`followup`）**：支持纯字符串或结构化对象（`id` / `topic` / `created_at` / `due` / `trigger_hint` / `priority`），开场读档自动高亮 `[HIGH]` / `[DUE TODAY]` / `[OVERDUE]`：
+  ```bash
+  python3 .agents/skills/hakimi/scripts/hakimi-mem.py followup add "下次聊确认某功能进展" --due 2027-01-05 --hint "聊到阶段三时提醒" --priority high
+  python3 .agents/skills/hakimi/scripts/hakimi-mem.py followup list
+  python3 .agents/skills/hakimi/scripts/hakimi-mem.py followup done fu-001
+  ```
+- **按主题分片的工作上下文（`project`）**：把工程/学习项目的技术栈、关键决策、编码偏好与日常闲聊日记解耦存放于 `projects/<slug>.md`：
+  ```bash
+  python3 .agents/skills/hakimi/scripts/hakimi-mem.py project init my-app --title "My App" --stack "Python, FastAPI"
+  python3 .agents/skills/hakimi/scripts/hakimi-mem.py project note my-app "采用 SQLite WAL 模式" --section decisions
+  python3 .agents/skills/hakimi/scripts/hakimi-mem.py project show my-app
+  ```
+- **月度记忆反刍 / 猫窝大扫除（`reflect`）**：从当月 `diary/YYYY-MM.md` 与里程碑生成月度摘要（`summaries/YYYY-MM.md`，完整保留原始日记原文），并可生成月度提炼提案（`proposals/consolidation-YYYY-MM.md`）走 `cat-pr/monthly-consolidation-YYYY-MM` 审查转正进 `profile.md` / `shared_memes.md`：
+  ```bash
+  python3 .agents/skills/hakimi/scripts/hakimi-mem.py reflect --month 2026-12 --write-summary
+  python3 .agents/skills/hakimi/scripts/hakimi-mem.py reflect --month 2026-12 --write-proposal
+  ```
 - **一键校验与安全写档**：
-  - `python3 .agents/skills/hakimi/scripts/hakimi-mem.py validate --check-index`：校验 `state.json` Schema、防通胀边界、日记命名与相对链接。
+  - `python3 .agents/skills/hakimi/scripts/hakimi-mem.py validate --check-index`：校验 `state.json` Schema、防通胀边界、结构化待办、归档命名与相对链接。
   - `python3 .agents/skills/hakimi/scripts/hakimi-mem.py save --pull --bump-session ...`：封装 `git pull --rebase`、安全原子写盘、日记追加、自动刷新 `INDEX.md` 与可选 `--commit` / `--push`（支持 `--dry-run` 预演）。
 - **回退方式（无 Python / Bash 环境时）**：按顺序静默读取 `state.json`、`profile.md`、`shared_memes.md`、`INDEX.md` 与最新一份 `diary/YYYY-MM.md` 的末尾记录。
 
